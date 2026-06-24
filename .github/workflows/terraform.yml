@@ -1,0 +1,224 @@
+name: terraform
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# OIDC: id-token lets GitHub mint a token Azure trusts (no stored secret).
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+env:
+  TF_VERSION: "1.9.8"
+  TF_WORKING_DIR: terraform
+  # azurerm reads these for OIDC auth.
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  # Lab variable injected as a TF_VAR.
+  TF_VAR_allowed_rdp_cidr: ${{ vars.ALLOWED_RDP_CIDR }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Fast, credential-free checks: format, validate, lint, security scan.
+  # ---------------------------------------------------------------------------
+  validate:
+    name: validate & scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      - uses: terraform-linters/setup-tflint@v4
+      - name: TFLint
+        run: |
+          tflint --init
+          tflint
+
+      - name: Trivy IaC scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: config
+          scan-ref: terraform
+          severity: HIGH,CRITICAL
+        continue-on-error: true
+
+  # ---------------------------------------------------------------------------
+  # On PRs: terraform plan, post it as a comment, estimate cost with Infracost.
+  # ---------------------------------------------------------------------------
+  plan:
+    name: plan
+    needs: validate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Init
+        run: |
+          terraform init -input=false \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RG }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_SA }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
+            -backend-config="key=windows-ad-lab.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Plan
+        id: plan
+        run: terraform plan -no-color -input=false -out=tfplan 2>&1 | tee plan.txt
+
+      - name: Comment plan on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('terraform/plan.txt', 'utf8');
+            if (plan.length > 60000) plan = plan.slice(0, 60000) + '\n... (truncated)';
+            const body = `### Terraform Plan 📋\n<details><summary>Show plan</summary>\n\n\`\`\`hcl\n${plan}\n\`\`\`\n</details>`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Setup Infracost
+        uses: infracost/actions/setup@v3
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }}
+        continue-on-error: true
+
+      - name: Infracost cost estimate
+        run: |
+          infracost breakdown --path . \
+            --terraform-var allowed_rdp_cidr="${{ vars.ALLOWED_RDP_CIDR }}" || true
+        continue-on-error: true
+
+  # ---------------------------------------------------------------------------
+  # On merge to main: apply. The "production" environment enforces a manual
+  # approval (required reviewer) before this job runs.
+  # ---------------------------------------------------------------------------
+  apply:
+    name: apply
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+    outputs:
+      rg: ${{ steps.tfout.outputs.rg }}
+      vm: ${{ steps.tfout.outputs.vm }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Init
+        run: |
+          terraform init -input=false \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RG }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_SA }}" \
+            -backend-config="container_name=${{ vars.TFSTATE_CONTAINER }}" \
+            -backend-config="key=windows-ad-lab.tfstate" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Apply
+        run: terraform apply -auto-approve -input=false
+
+      - name: Capture outputs
+        id: tfout
+        run: |
+          echo "rg=$(terraform output -raw resource_group)" >> "$GITHUB_OUTPUT"
+          echo "vm=$(terraform output -raw vm_name)" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # After apply: confirm the VM actually finished configuring. Stage 2 runs
+  # asynchronously after a reboot, so this polls with `az vm run-command` until
+  # every post-config check passes (or it times out). Runs without an
+  # environment gate (uses the main-branch federated credential), so it does not
+  # require a second approval.
+  # ---------------------------------------------------------------------------
+  verify:
+    name: verify
+    needs: apply
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Wait for post-configuration to complete
+        env:
+          RG: ${{ needs.apply.outputs.rg }}
+          VM: ${{ needs.apply.outputs.vm }}
+        run: |
+          echo "Giving the DC time to reboot and run Stage 2..."
+          sleep 60
+          for i in $(seq 1 30); do
+            echo "::group::Verification attempt $i"
+            OUT=$(az vm run-command invoke -g "$RG" -n "$VM" \
+                  --command-id RunPowerShellScript \
+                  --scripts @scripts/verify-ad.ps1 \
+                  --query 'value[0].message' -o tsv 2>/dev/null || true)
+            echo "$OUT"
+            echo "::endgroup::"
+            if echo "$OUT" | grep -q "VERIFY_RESULT=PASS"; then
+              echo "Domain Controller fully configured."
+              exit 0
+            fi
+            echo "Not ready yet (the VM may be rebooting). Waiting 30s..."
+            sleep 30
+          done
+          echo "Verification did not pass within the timeout."
+          exit 1

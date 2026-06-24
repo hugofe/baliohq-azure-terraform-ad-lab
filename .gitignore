@@ -1,0 +1,29 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+tfplan
+*.tfplan
+
+# Variable files may contain secrets/IPs - keep only the example
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# Local backend config (contains state account details)
+backend.hcl
+
+# Keep the dependency lock file committed
+!.terraform.lock.hcl
+
+# Sensitive
+*.pem
+*.key
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

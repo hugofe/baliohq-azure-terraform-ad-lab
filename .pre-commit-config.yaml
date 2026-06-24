@@ -1,0 +1,24 @@
+# Local automation that mirrors CI. Install once:
+#   pip install pre-commit
+#   pre-commit install
+# Then every `git commit` runs these hooks. Run on demand:
+#   pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: v1.96.1
+    hooks:
+      - id: terraform_fmt
+      - id: terraform_tflint
+      - id: terraform_trivy
+        args:
+          - --args=--severity=HIGH,CRITICAL
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-yaml

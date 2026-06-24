@@ -1,0 +1,9 @@
+# Copy to backend.hcl and fill with the values printed by scripts/bootstrap-azure.sh.
+# Then: terraform init -backend-config=backend.hcl
+# backend.hcl is gitignored.
+
+resource_group_name  = "tfstate-rg"
+storage_account_name = "tfstateXXXXXX"
+container_name       = "tfstate"
+key                  = "windows-ad-lab.tfstate"
+use_azuread_auth     = true

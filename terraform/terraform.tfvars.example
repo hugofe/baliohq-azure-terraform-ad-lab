@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars and adjust. terraform.tfvars is gitignored.
+
+# Optional: set explicitly, or export ARM_SUBSCRIPTION_ID instead.
+# subscription_id = "00000000-0000-0000-0000-000000000000"
+
+location     = "eastus"
+project_name = "windows-ad-lab"
+environment  = "lab"
+owner        = "joao"
+
+vm_size         = "Standard_B2s"
+image_sku       = "2022-datacenter-g2"
+os_disk_size_gb = 128
+
+admin_username = "azureadmin"
+
+# REQUIRED. Your public IP. Find it: curl -s https://api.ipify.org
+allowed_rdp_cidr = "203.0.113.10/32"
+
+domain_name         = "corp.example.com"
+domain_netbios_name = "CORP"

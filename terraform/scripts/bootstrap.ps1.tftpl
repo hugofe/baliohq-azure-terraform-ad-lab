@@ -1,0 +1,103 @@
+# ===========================================================================
+# Stage 1 - Azure Custom Script Extension entry point (plain PowerShell)
+#
+# Runs in two modes, detected at runtime:
+#
+#   FIRST RUN (not yet a DC):
+#     1. Sets a known password on the built-in Administrator and enables it.
+#        After promotion it becomes the DOMAIN admin; the Azure-created local
+#        admin does NOT survive promotion.
+#     2. Writes Stage 2 (configure-ad.ps1) + params to disk.
+#     3. Registers a startup task to run Stage 2 after the reboot.
+#     4. Installs AD DS and promotes to the first DC of a new forest, with
+#        -NoRebootOnCompletion so the extension can report success first.
+#     5. Points DNS at the local server, then reboots to finish promotion.
+#
+#   RE-RUN (already a DC):
+#     The extension re-runs whenever the script content changes (a hash of this
+#     rendered script is stored in the extension's public settings). In that
+#     case we skip promotion entirely and just re-apply Stage 2, which is
+#     idempotent (GPOs, OU, user, reboot task). No reboot.
+#
+# placeholders wrapped in dollar-brace are injected by templatefile(); all
+# PowerShell variables use the brace-less $var form so templatefile leaves them
+# untouched.
+# ===========================================================================
+
+$ErrorActionPreference = "Stop"
+$workDir = "C:\ad-lab"
+New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+Start-Transcript -Path "$workDir\stage1.log" -Append
+
+try {
+    $DomainName        = "${domain_name}"
+    $DomainNetbiosName = "${domain_netbios_name}"
+    $DsrmPassword      = "${dsrm_password}"
+    $TestUserPassword  = "${test_user_password}"
+    $AdminPassword     = "${admin_password}"
+
+    # Always (re)write Stage 2 + params so re-runs pick up the latest config.
+    @{
+        DomainName       = $DomainName
+        TestUserPassword = $TestUserPassword
+    } | ConvertTo-Json | Set-Content -Path "$workDir\params.json" -Encoding UTF8
+
+    $b64 = "${configure_script_b64}"
+    [IO.File]::WriteAllText(
+        "$workDir\configure-ad.ps1",
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+    )
+
+    # ProductType 2 = Domain Controller.
+    $isDC = $false
+    try { $isDC = ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 2) } catch {}
+
+    if ($isDC) {
+        # ---- RE-RUN: already promoted. Re-apply configuration only. ----
+        Write-Output "Already a Domain Controller - re-applying Stage 2 configuration."
+        & "$workDir\configure-ad.ps1"
+        return
+    }
+
+    # ---- FIRST RUN: promote and schedule post-reboot configuration. ----
+
+    # 1) Built-in Administrator gets a known password and is enabled.
+    $secureAdmin = ConvertTo-SecureString $AdminPassword -AsPlainText -Force
+    Set-LocalUser    -Name "Administrator" -Password $secureAdmin
+    Enable-LocalUser -Name "Administrator"
+
+    # 2) Register Stage 2 to run at next boot (SYSTEM, highest privilege).
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$workDir\configure-ad.ps1`""
+    $trigger   = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName "ADLab-Stage2" -Action $action -Trigger $trigger `
+        -Principal $principal -Description "AD lab post-promotion configuration" -Force | Out-Null
+
+    # 3) Install AD DS and promote (no automatic reboot yet).
+    Install-WindowsFeature -Name AD-Domain-Services -IncludeManagementTools
+
+    Import-Module ADDSDeployment
+    Install-ADDSForest `
+        -DomainName $DomainName `
+        -DomainNetbiosName $DomainNetbiosName `
+        -SafeModeAdministratorPassword (ConvertTo-SecureString $DsrmPassword -AsPlainText -Force) `
+        -InstallDns `
+        -Force `
+        -NoRebootOnCompletion
+
+    # 4) Use the freshly installed local DNS server, then reboot to complete.
+    $nic = Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1
+    if ($nic) {
+        Set-DnsClientServerAddress -InterfaceIndex $nic.ifIndex -ServerAddresses "127.0.0.1"
+    }
+
+    shutdown.exe /r /t 120 /c "Completing Domain Controller promotion"
+}
+catch {
+    Write-Error $_
+    throw
+}
+finally {
+    Stop-Transcript
+}
