@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Apply the Microsoft Cloud Adoption Framework resource-naming convention
+  (`<type-abbreviation>-<workload>`, e.g. `rg-`, `vnet-`, `snet-`, `nsg-`,
+  `pip-`, `nic-`, `vm-`, `st`) across all services, via a `names` local
+
+### Fixed
+- Sanitize the storage account name to drop the Azure-reserved word `windows`
+  (derived from `project_name`), which `apply` rejected as a reserved/trademarked
+  word
+- Default `vm_size` to `Standard_B2als_v2` (was `Standard_B2s`, which hit
+  capacity restrictions in `eastus`)
+
 ## [0.1.0] - 2026-06-20
 
 ### Added

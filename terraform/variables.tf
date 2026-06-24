@@ -29,9 +29,9 @@ variable "owner" {
 }
 
 variable "vm_size" {
-  description = "VM size. A Domain Controller needs >= 2 GB RAM; Standard_B2s (2 vCPU / 4 GB) is a cheap fit."
+  description = "VM size. A Domain Controller needs >= 2 GB RAM; Standard_B2als_v2 (2 vCPU / 4 GB) is a cheap fit with good capacity."
   type        = string
-  default     = "Standard_B2s"
+  default     = "Standard_B2als_v2"
 }
 
 variable "image_sku" {

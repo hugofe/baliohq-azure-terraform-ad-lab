@@ -10,8 +10,24 @@ locals {
     ManagedBy   = "Terraform"
   }
 
-  # Storage account names: 3-24 chars, lowercase letters and digits only.
-  sa_base = substr(replace(lower("${var.project_name}sa"), "/[^a-z0-9]/", ""), 0, 18)
+  # Resource names follow the Microsoft Cloud Adoption Framework abbreviation
+  # convention: <resource-type-abbreviation>-<workload>. See
+  # https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations
+  names = {
+    resource_group = "rg-${var.project_name}"
+    vnet           = "vnet-${var.project_name}"
+    subnet         = "snet-${var.project_name}"
+    nsg            = "nsg-${var.project_name}"
+    public_ip      = "pip-${var.project_name}"
+    nic            = "nic-${var.project_name}"
+    vm             = "vm-${var.project_name}"
+  }
+
+  # Storage account names are special: 3-24 chars, lowercase letters and digits
+  # only (no hyphens), globally unique, and they reject reserved/trademarked
+  # words like "windows". CAF abbreviation is "st"; the project prefix is
+  # sanitized ("windows" -> "win") and a random suffix keeps it globally unique.
+  sa_base = substr(replace(replace(lower("st${var.project_name}"), "/[^a-z0-9]/", ""), "windows", "win"), 0, 18)
 
   # Stage 1 script rendered with injected values. Stage 2 (configure-ad.ps1) is
   # embedded as base64 and written to disk by Stage 1.
@@ -30,7 +46,7 @@ locals {
 ###############################################################################
 
 resource "azurerm_resource_group" "this" {
-  name     = "${var.project_name}-rg"
+  name     = local.names.resource_group
   location = var.location
   tags     = local.tags
 }
@@ -40,7 +56,7 @@ resource "azurerm_resource_group" "this" {
 ###############################################################################
 
 resource "azurerm_virtual_network" "this" {
-  name                = "${var.project_name}-vnet"
+  name                = local.names.vnet
   address_space       = [var.vnet_cidr]
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
@@ -48,7 +64,7 @@ resource "azurerm_virtual_network" "this" {
 }
 
 resource "azurerm_subnet" "this" {
-  name                 = "${var.project_name}-subnet"
+  name                 = local.names.subnet
   resource_group_name  = azurerm_resource_group.this.name
   virtual_network_name = azurerm_virtual_network.this.name
   address_prefixes     = [var.subnet_cidr]
@@ -59,7 +75,7 @@ resource "azurerm_subnet" "this" {
 ###############################################################################
 
 resource "azurerm_network_security_group" "this" {
-  name                = "${var.project_name}-nsg"
+  name                = local.names.nsg
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
   tags                = local.tags
@@ -89,7 +105,7 @@ resource "azurerm_subnet_network_security_group_association" "this" {
 ###############################################################################
 
 resource "azurerm_public_ip" "this" {
-  name                = "${var.project_name}-pip"
+  name                = local.names.public_ip
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
   allocation_method   = "Static"
@@ -98,7 +114,7 @@ resource "azurerm_public_ip" "this" {
 }
 
 resource "azurerm_network_interface" "this" {
-  name                = "${var.project_name}-nic"
+  name                = local.names.nic
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
   tags                = local.tags
@@ -147,7 +163,7 @@ resource "random_password" "test_user" {
 ###############################################################################
 
 resource "azurerm_windows_virtual_machine" "dc" {
-  name                = "${var.project_name}-dc"
+  name                = local.names.vm
   computer_name       = "DC01" # Windows hostname must be <= 15 chars
   resource_group_name = azurerm_resource_group.this.name
   location            = azurerm_resource_group.this.location
