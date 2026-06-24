@@ -25,7 +25,7 @@ OU/user and a daily reboot task — fully automated, end to end.
 ## Architecture
 
 ```
-Resource Group (windows-ad-lab-rg)
+Resource Group (rg-windows-ad-lab)
 │
 ├── Virtual Network 10.30.0.0/16
 │   └── Subnet 10.30.1.0/24  ── associated ──► NSG (Allow-RDP 3389 from your IP)
