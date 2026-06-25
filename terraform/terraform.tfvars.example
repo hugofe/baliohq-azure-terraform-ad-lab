@@ -3,12 +3,12 @@
 # Optional: set explicitly, or export ARM_SUBSCRIPTION_ID instead.
 # subscription_id = "00000000-0000-0000-0000-000000000000"
 
-location     = "eastus"
+location     = "westus2"
 project_name = "windows-ad-lab"
 environment  = "lab"
 owner        = "joao"
 
-vm_size         = "Standard_B2s"
+vm_size         = "Standard_D2s_v3"
 image_sku       = "2022-datacenter-g2"
 os_disk_size_gb = 128
 

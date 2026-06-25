@@ -61,10 +61,14 @@ try {
 
     # ---- FIRST RUN: promote and schedule post-reboot configuration. ----
 
-    # 1) Built-in Administrator gets a known password and is enabled.
-    $secureAdmin = ConvertTo-SecureString $AdminPassword -AsPlainText -Force
-    Set-LocalUser    -Name "Administrator" -Password $secureAdmin
-    Enable-LocalUser -Name "Administrator"
+    # 1) Built-in Administrator gets a known password and is enabled. Locate it by
+    #    its well-known RID (-500) rather than by the name "Administrator", which
+    #    may be localized/renamed on the image and fail to resolve by name.
+    $secureAdmin  = ConvertTo-SecureString $AdminPassword -AsPlainText -Force
+    $builtinAdmin = Get-LocalUser | Where-Object { $_.SID.Value.EndsWith("-500") }
+    if (-not $builtinAdmin) { throw "Built-in Administrator account (RID 500) not found" }
+    $builtinAdmin | Set-LocalUser    -Password $secureAdmin
+    $builtinAdmin | Enable-LocalUser
 
     # 2) Register Stage 2 to run at next boot (SYSTEM, highest privilege).
     $action = New-ScheduledTaskAction -Execute "powershell.exe" `

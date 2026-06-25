@@ -7,7 +7,7 @@ variable "subscription_id" {
 variable "location" {
   description = "Azure region."
   type        = string
-  default     = "eastus"
+  default     = "westus2"
 }
 
 variable "project_name" {
@@ -29,9 +29,9 @@ variable "owner" {
 }
 
 variable "vm_size" {
-  description = "VM size. A Domain Controller needs >= 2 GB RAM; Standard_B2als_v2 (2 vCPU / 4 GB) is a cheap fit with good capacity."
+  description = "VM size. A Domain Controller needs >= 2 GB RAM; Standard_D2s_v3 (2 vCPU / 8 GB) has quota and capacity in westus2 (burstable B-series has 0 quota / capacity restrictions on a default subscription)."
   type        = string
-  default     = "Standard_B2als_v2"
+  default     = "Standard_D2s_v3"
 }
 
 variable "image_sku" {

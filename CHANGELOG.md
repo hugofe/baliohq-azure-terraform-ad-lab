@@ -11,13 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apply the Microsoft Cloud Adoption Framework resource-naming convention
   (`<type-abbreviation>-<workload>`, e.g. `rg-`, `vnet-`, `snet-`, `nsg-`,
   `pip-`, `nic-`, `vm-`, `st`) across all services, via a `names` local
+- Default region to `westus2` and `vm_size` to `Standard_D2s_v3`. On a default
+  subscription the burstable B-series has 0 quota (`Bsv2`) or capacity
+  restrictions (`B2s`, in both eastus and westus2); `D2s_v3` has quota and
+  capacity in westus2
 
 ### Fixed
 - Sanitize the storage account name to drop the Azure-reserved word `windows`
   (derived from `project_name`), which `apply` rejected as a reserved/trademarked
   word
-- Default `vm_size` to `Standard_B2als_v2` (was `Standard_B2s`, which hit
-  capacity restrictions in `eastus`)
+- Locate the built-in Administrator by its well-known RID (-500) rather than by
+  the name "Administrator" in the Stage 1 bootstrap, which failed with
+  "User Administrator was not found" on the marketplace image and aborted the
+  Custom Script Extension
 
 ## [0.1.0] - 2026-06-20
 
